@@ -1,0 +1,339 @@
+name: Cron 176740 validation
+'on':
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: cron-176740
+  cancel-in-progress: false
+jobs:
+  test:
+    name: Run tests (${{ matrix.slice }}/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        slice:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+        - 6
+      max-parallel: 2
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 6a84a12626c4f56b54987a8985486e4fb15868f3
+        persist-credentials: false
+    - name: Verify reviewed commit
+      run: test "$(git rev-parse HEAD)" = 6a84a12626c4f56b54987a8985486e4fb15868f3
+    - name: Verify systemd user scopes and journal
+      run: |-
+        set -euo pipefail
+        test "$(cat /proc/1/comm)" = systemd
+        export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        test -S "$XDG_RUNTIME_DIR/bus"
+        systemd-run --user --scope --collect -p MemoryMax=48M true
+        journalctl --user -n 1 --no-pager >/dev/null
+        echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+        echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+    - name: Install ripgrep (prebuilt binary)
+      run: |
+        set -euo pipefail
+        RG_VERSION=15.1.0
+        RG_SHA256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
+        RG_TARBALL=ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz
+        curl -sSfL --retry 3 --retry-all-errors --retry-delay 5 -o "$RG_TARBALL" \
+          "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/${RG_TARBALL}"
+        echo "${RG_SHA256}  ${RG_TARBALL}" | sha256sum -c -
+        tar -xzf "$RG_TARBALL"
+        mkdir -p "$RUNNER_TEMP/bin"
+        mv "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" "$RUNNER_TEMP/bin/rg"
+        export PATH="$RUNNER_TEMP/bin:$PATH"
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        rm -rf "$RG_TARBALL" "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl"
+        rg --version
+    - name: Set up locked Python and test dependencies
+      uses: ./.github/actions/setup-pm
+      with:
+        packages: pnpm
+        extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+        test-environment: 'true'
+        prune-python-cache: 'false'
+        cache: 'false'
+        cache-python: 'false'
+        cache-node: 'false'
+    - name: Verify the Python SDK in the staged Agent package
+      if: matrix.slice == 1
+      run: '"$HERMES_PYTHON" -IB scripts/ci/check_plugin_sdk_package.py'
+    - name: Check SQLite runs WAL
+      run: |
+        "$HERMES_PYTHON" -c "import sqlite3, sys, hermes_agent.compat as compat; compat.install(); import sqlite_support as w; v = w.is_sqlite_wal_reset_vulnerable(); print(f'Python {sys.version.split()[0]}, SQLite {sqlite3.sqlite_version}, WAL-reset vulnerable: {v}'); sys.exit(1 if v else 0)"
+    - name: Run tests
+      run: just test-all
+      env:
+        HERMES_TEST_SLICE: ${{ matrix.slice }}/6
+        HERMES_TEST_FORKSERVER: '1'
+        HERMES_TEST_POOLED: '1'
+        HERMES_TEST_WORKERS: '3'
+        HERMES_TEST_FILE_TIMEOUT: 600
+        OPENROUTER_API_KEY: ''
+        OPENAI_API_KEY: ''
+        NOUS_API_KEY: ''
+    - name: Check the checkout is clean
+      uses: ./.github/actions/check-clean-worktree
+    if: github.repository == 'Steelsector/hermes-agent' && github.ref == 'refs/heads/ci/cron-176740' && github.actor == 'Steelsector'
+  e2e:
+    name: e2e (${{ matrix.slice }}/5)
+    if: github.repository == 'Steelsector/hermes-agent' && github.ref == 'refs/heads/ci/cron-176740' && github.actor == 'Steelsector'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        slice:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+      max-parallel: 2
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 6a84a12626c4f56b54987a8985486e4fb15868f3
+        persist-credentials: false
+    - name: Verify reviewed commit
+      run: test "$(git rev-parse HEAD)" = 6a84a12626c4f56b54987a8985486e4fb15868f3
+    - name: Verify systemd user scopes and journal
+      run: |-
+        set -euo pipefail
+        test "$(cat /proc/1/comm)" = systemd
+        export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        test -S "$XDG_RUNTIME_DIR/bus"
+        systemd-run --user --scope --collect -p MemoryMax=48M true
+        journalctl --user -n 1 --no-pager >/dev/null
+        echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+        echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+    - name: Set up locked Python, Node and test dependencies
+      uses: ./.github/actions/setup-pm
+      with:
+        toolchain: all
+        extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "parallel-web", "messaging"]'
+        test-environment: 'true'
+        prune-python-cache: 'false'
+        cache: 'false'
+        cache-python: 'false'
+        cache-node: 'false'
+    - name: Install Node deps and build the Ink TUI
+      uses: ./.github/actions/retry
+      with:
+        command: pnpm install --frozen-lockfile --filter "{./ui-tui}..." --ignore-scripts && pnpm --dir ui-tui run build
+    - name: Install ripgrep (prebuilt binary)
+      run: |
+        set -euo pipefail
+        RG_VERSION=15.1.0
+        RG_SHA256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
+        RG_TARBALL=ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz
+        curl -sSfL --retry 3 --retry-all-errors --retry-delay 5 -o "$RG_TARBALL" \
+          "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/${RG_TARBALL}"
+        echo "${RG_SHA256}  ${RG_TARBALL}" | sha256sum -c -
+        tar -xzf "$RG_TARBALL"
+        mkdir -p "$RUNNER_TEMP/bin"
+        mv "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" "$RUNNER_TEMP/bin/rg"
+        export PATH="$RUNNER_TEMP/bin:$PATH"
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        rm -rf "$RG_TARBALL" "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl"
+        rg --version
+    - name: Install tmux
+      run: |
+        set -euo pipefail
+        if ! command -v tmux >/dev/null; then
+          (cd "$RUNNER_TEMP" && apt-get download tmux && dpkg-deb -x tmux_*.deb local)
+          export PATH="$RUNNER_TEMP/local/usr/bin:$PATH"
+          echo "$RUNNER_TEMP/local/usr/bin" >> "$GITHUB_PATH"
+        fi
+        tmux -V
+    - name: Require a WAL-capable SQLite
+      run: |
+        "$HERMES_PYTHON" -c "import sqlite3, hermes_agent.compat as compat; compat.install(); import sqlite_support as w; print('sqlite', sqlite3.sqlite_version); assert not w.is_sqlite_wal_reset_vulnerable()"
+    - name: Run messaging-gated gateway cases
+      if: matrix.slice == 1
+      run: |
+        set -o pipefail
+        log="$RUNNER_TEMP/messaging-gateway.log"
+        scripts/run_tests.sh -rs \
+          tests/gateway/test_session_terminal_cwd_restart.py \
+          tests/gateway/test_native_role_reauthorization.py \
+          tests/gateway/test_native_telegram_startup_recovery.py \
+          tests/gateway/test_native_pause_notice.py \
+          tests/gateway/test_reset_paused_queue_notice.py \
+          tests/gateway/test_native_reply_crash_recovery.py | tee "$log"
+        summary=$(grep '^=== Summary:' "$log")
+        case "$summary" in
+          *skipped*) echo "::error::messaging-gated gateway cases skipped: $summary"; exit 1 ;;
+        esac
+      env:
+        OPENROUTER_API_KEY: ''
+        OPENAI_API_KEY: ''
+        NOUS_API_KEY: ''
+    - name: Run e2e tests
+      run: |
+        mapfile -t files < <(find tests/e2e -name 'test_*.py' -not -path 'tests/e2e/core/upgrade/*' | sort)
+        scripts/run_tests.sh --include-integration --split-over 300 "${files[@]}"
+      env:
+        HERMES_TEST_SLICE: ${{ matrix.slice }}/5
+        HERMES_TEST_WORKERS: '2'
+        HERMES_TEST_FILE_TIMEOUT: '900'
+        HERMES_TEST_FILE_RETRIES: '1'
+        HERMES_E2E_REQUIRE_TUI: '1'
+        OPENROUTER_API_KEY: ''
+        OPENAI_API_KEY: ''
+        NOUS_API_KEY: ''
+    - name: Check the checkout is clean
+      uses: ./.github/actions/check-clean-worktree
+  e2e-upgrade-plan:
+    if: github.repository == 'Steelsector/hermes-agent' && github.ref == 'refs/heads/ci/cron-176740' && github.actor == 'Steelsector'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 6a84a12626c4f56b54987a8985486e4fb15868f3
+        sparse-checkout: |
+          tests/e2e/core/upgrade
+          .github/actions/check-clean-worktree
+        persist-credentials: false
+    - name: Verify reviewed commit
+      run: test "$(git rev-parse HEAD)" = 6a84a12626c4f56b54987a8985486e4fb15868f3
+    - name: List suite directories
+      id: plan
+      run: |
+        set -euo pipefail
+        shards=$(python3 - <<'PY'
+        import json, pathlib
+        root = pathlib.Path("tests/e2e/core/upgrade")
+        shards = ["core"] if any(root.glob("test_*.py")) else []
+        shards += sorted(d.name for d in root.iterdir()
+                         if d.is_dir() and not d.name.startswith(("_", ".")) and any(d.rglob("test_*.py")))
+        print(json.dumps(shards))
+        PY
+        )
+        echo "shards=$shards" | tee -a "$GITHUB_OUTPUT"
+    - name: Check the checkout is clean
+      uses: ./.github/actions/check-clean-worktree
+  e2e-upgrade:
+    name: e2e-upgrade (${{ matrix.shard }})
+    needs: e2e-upgrade-plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.e2e-upgrade-plan.outputs.shards) }}
+      max-parallel: 2
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 6a84a12626c4f56b54987a8985486e4fb15868f3
+        fetch-depth: 0
+        fetch-tags: true
+        persist-credentials: false
+    - name: Verify reviewed commit
+      run: test "$(git rev-parse HEAD)" = 6a84a12626c4f56b54987a8985486e4fb15868f3
+    - name: Fetch upstream release tags for upgrade fixtures
+      run: git fetch --no-recurse-submodules https://github.com/NousResearch/hermes-agent.git 'refs/tags/*:refs/tags/*'
+    - name: Verify systemd user scopes and journal
+      run: |-
+        set -euo pipefail
+        test "$(cat /proc/1/comm)" = systemd
+        export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        test -S "$XDG_RUNTIME_DIR/bus"
+        systemd-run --user --scope --collect -p MemoryMax=48M true
+        journalctl --user -n 1 --no-pager >/dev/null
+        echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+        echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+    - name: Set up Node
+      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      with:
+        node-version: 26
+        package-manager-cache: false
+    - name: Install ripgrep (prebuilt binary)
+      run: |
+        set -euo pipefail
+        RG_VERSION=15.1.0
+        RG_SHA256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
+        RG_TARBALL=ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz
+        curl -sSfL --retry 3 --retry-all-errors --retry-delay 5 -o "$RG_TARBALL" \
+          "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/${RG_TARBALL}"
+        echo "${RG_SHA256}  ${RG_TARBALL}" | sha256sum -c -
+        tar -xzf "$RG_TARBALL"
+        mkdir -p "$RUNNER_TEMP/bin"
+        mv "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" "$RUNNER_TEMP/bin/rg"
+        export PATH="$RUNNER_TEMP/bin:$PATH"
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        rm -rf "$RG_TARBALL" "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl"
+        rg --version
+    - name: Install uv
+      run: |-
+        python3 -m venv "$RUNNER_TEMP/uv-bootstrap"
+        "$RUNNER_TEMP/uv-bootstrap/bin/pip" install --only-binary=:all: uv==0.12.13
+        echo "$RUNNER_TEMP/uv-bootstrap/bin" >> "$GITHUB_PATH"
+    - name: Set up Python 3.14
+      run: uv python install 3.14
+    - name: Install dependencies
+      uses: ./.github/actions/retry
+      with:
+        command: uv sync --locked --python 3.14 --extra all --group dev --extra anthropic --extra mistral --extra fal --extra modal --extra daytona --extra parallel-web --extra keychain
+    - name: Install bubblewrap
+      run: |-
+        if ! command -v bwrap >/dev/null; then
+          (cd "$RUNNER_TEMP" && apt-get download bubblewrap && dpkg-deb -x bubblewrap_*.deb local)
+          export PATH="$RUNNER_TEMP/local/usr/bin:$PATH"
+          echo "$RUNNER_TEMP/local/usr/bin" >> "$GITHUB_PATH"
+        fi
+        # The suite's own probe (_bwrap_usable, same flags as every sandboxed
+        # run): without it the suite silently runs the updater unsandboxed.
+        source .venv/bin/activate
+        python -c "from tests.e2e.core.upgrade._helpers import BWRAP_OK; assert BWRAP_OK, 'bwrap unusable'" && echo "bwrap ok"
+    - name: Require a WAL-capable SQLite
+      run: |
+        source .venv/bin/activate
+        python -c "import sqlite3, hermes_agent.compat as compat; compat.install(); import sqlite_support as w; print('sqlite', sqlite3.sqlite_version); assert not w.is_sqlite_wal_reset_vulnerable()"
+    - name: Run upgrade e2e tests (${{ matrix.shard }})
+      run: |
+        set -euo pipefail
+        source .venv/bin/activate
+        if [ "$SHARD" = core ]; then
+          mapfile -t files < <(find tests/e2e/core/upgrade -maxdepth 1 -name 'test_*.py' | sort)
+        else
+          mapfile -t files < <(find "tests/e2e/core/upgrade/$SHARD" -name 'test_*.py' | sort)
+        fi
+        # A shard that collects nothing is a wiring bug, not a pass.
+        [ "${#files[@]}" -gt 0 ] || { echo "no test files for shard $SHARD" >&2; exit 1; }
+        printf 'shard %s: %s\n' "$SHARD" "${files[*]}"
+        # --split-over: a file heavier than 300 s (committed slice weight) runs as
+        # parallel -k chunks grouped by its module fixtures; git/test_hostile_commit.py
+        # (11 function-scoped tests, 15-22 min alone) was this lane's whole wall.
+        scripts/run_tests.sh --include-integration --split-over 300 "${files[@]}"
+      env:
+        SHARD: ${{ matrix.shard }}
+        HERMES_TEST_WORKERS: '2'
+        HERMES_TEST_FILE_TIMEOUT: '3000'
+        OPENROUTER_API_KEY: ''
+        OPENAI_API_KEY: ''
+        NOUS_API_KEY: ''
+    - name: Check the checkout is clean
+      uses: ./.github/actions/check-clean-worktree
+    if: github.repository == 'Steelsector/hermes-agent' && github.ref == 'refs/heads/ci/cron-176740' && github.actor == 'Steelsector'
